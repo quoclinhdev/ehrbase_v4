@@ -1,0 +1,221 @@
+package controller;
+
+import jakarta.servlet.ServletException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import util.DBConnection;
+
+import java.io.IOException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+
+@WebServlet("/DanhMucThuocServlet")
+public class DanhMucThuocServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+
+    public static class Thuoc {
+        private int maThuoc;
+        private String tenThuoc;
+        private String hoatChat;
+        private String donViTinh;
+        private double donGia;
+        private int soLuongTon;
+
+        public Thuoc(int maThuoc, String tenThuoc, String hoatChat, String donViTinh, double donGia, int soLuongTon) {
+            this.maThuoc = maThuoc;
+            this.tenThuoc = tenThuoc;
+            this.hoatChat = hoatChat;
+            this.donViTinh = donViTinh;
+            this.donGia = donGia;
+            this.soLuongTon = soLuongTon;
+        }
+
+        // Getters
+        public int getMaThuoc() { return maThuoc; }
+        public String getTenThuoc() { return tenThuoc; }
+        public String getHoatChat() { return hoatChat; }
+        public String getDonViTinh() { return donViTinh; }
+        public double getDonGia() { return donGia; }
+        public int getSoLuongTon() { return soLuongTon; }
+    }
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String action = request.getParameter("action");
+        if (action == null) action = "list";
+
+        try {
+            switch (action) {
+                case "list":
+                    listThuoc(request, response);
+                    break;
+                case "edit":
+                    showEditForm(request, response);
+                    break;
+                case "delete":
+                    deleteThuoc(request, response);
+                    break;
+                default:
+                    listThuoc(request, response);
+                    break;
+            }
+        } catch (SQLException ex) {
+            request.setAttribute("error", "Lỗi cơ sở dữ liệu: " + ex.getMessage());
+            request.getRequestDispatcher("quanly_danhmuc_thuoc.jsp").forward(request, response);
+        }
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        request.setCharacterEncoding("UTF-8");
+        String action = request.getParameter("action");
+
+        try {
+            if ("insert".equals(action)) {
+                insertThuoc(request, response);
+            } else if ("update".equals(action)) {
+                updateThuoc(request, response);
+            } else {
+                request.setAttribute("error", "Action không hợp lệ");
+                listThuoc(request, response);
+            }
+        } catch (SQLException ex) {
+            request.setAttribute("error", "Lỗi SQL: " + ex.getMessage());
+            listThuoc(request, response);
+        } catch (NumberFormatException ex) {
+            request.setAttribute("error", "Đơn giá hoặc số lượng tồn phải là số hợp lệ!");
+            listThuoc(request, response);
+        }
+    }
+
+    private void listThuoc(HttpServletRequest request, HttpServletResponse response)
+            throws SQLException, ServletException, IOException {
+        List<Thuoc> list = new ArrayList<>();
+        String sql = "SELECT ma_thuoc, ten_thuoc, hoat_chat, don_vi_tinh, don_gia, so_luong_ton " +
+                     "FROM danh_muc_thuoc ORDER BY ten_thuoc";
+
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                list.add(new Thuoc(
+                        rs.getInt("ma_thuoc"),
+                        rs.getString("ten_thuoc"),
+                        rs.getString("hoat_chat"),
+                        rs.getString("don_vi_tinh"),
+                        rs.getDouble("don_gia"),
+                        rs.getInt("so_luong_ton")
+                ));
+            }
+        }
+
+        request.setAttribute("danhSachThuoc", list);
+        request.getRequestDispatcher("quanly_danhmuc_thuoc.jsp").forward(request, response);
+    }
+
+    private void showEditForm(HttpServletRequest request, HttpServletResponse response)
+            throws SQLException, ServletException, IOException {
+        int maThuoc = Integer.parseInt(request.getParameter("maThuoc"));
+        Thuoc thuoc = null;
+
+        String sql = "SELECT * FROM danh_muc_thuoc WHERE ma_thuoc = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, maThuoc);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    thuoc = new Thuoc(
+                            rs.getInt("ma_thuoc"),
+                            rs.getString("ten_thuoc"),
+                            rs.getString("hoat_chat"),
+                            rs.getString("don_vi_tinh"),
+                            rs.getDouble("don_gia"),
+                            rs.getInt("so_luong_ton")
+                    );
+                }
+            }
+        }
+
+        request.setAttribute("thuoc", thuoc);
+        request.getRequestDispatcher("sua_danhmuc_thuoc.jsp").forward(request, response);
+    }
+
+    private void insertThuoc(HttpServletRequest request, HttpServletResponse response)
+            throws SQLException, IOException, ServletException {
+        String tenThuoc = request.getParameter("tenThuoc").trim();
+        String hoatChat = request.getParameter("hoatChat");
+        String donViTinh = request.getParameter("donViTinh");
+        double donGia = Double.parseDouble(request.getParameter("donGia"));
+        int soLuongTon = Integer.parseInt(request.getParameter("soLuongTon"));
+
+        if (tenThuoc.isEmpty()) {
+            request.setAttribute("error", "Tên thuốc không được để trống!");
+            listThuoc(request, response);
+            return;
+        }
+
+        String sql = "INSERT INTO danh_muc_thuoc (ten_thuoc, hoat_chat, don_vi_tinh, don_gia, so_luong_ton) " +
+                     "VALUES (?, ?, ?, ?, ?)";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tenThuoc);
+            ps.setString(2, hoatChat);
+            ps.setString(3, donViTinh);
+            ps.setDouble(4, donGia);
+            ps.setInt(5, soLuongTon);
+            ps.executeUpdate();
+
+            request.getSession().setAttribute("success", "Thêm thuốc thành công!");
+            response.sendRedirect("DanhMucThuocServlet?action=list");
+        }
+    }
+
+    private void updateThuoc(HttpServletRequest request, HttpServletResponse response)
+            throws SQLException, IOException, ServletException {
+        int maThuoc = Integer.parseInt(request.getParameter("maThuoc"));
+        String tenThuoc = request.getParameter("tenThuoc").trim();
+        String hoatChat = request.getParameter("hoatChat");
+        String donViTinh = request.getParameter("donViTinh");
+        double donGia = Double.parseDouble(request.getParameter("donGia"));
+        int soLuongTon = Integer.parseInt(request.getParameter("soLuongTon"));
+
+        String sql = "UPDATE danh_muc_thuoc SET ten_thuoc = ?, hoat_chat = ?, don_vi_tinh = ?, don_gia = ?, so_luong_ton = ? " +
+                     "WHERE ma_thuoc = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tenThuoc);
+            ps.setString(2, hoatChat);
+            ps.setString(3, donViTinh);
+            ps.setDouble(4, donGia);
+            ps.setInt(5, soLuongTon);
+            ps.setInt(6, maThuoc);
+            ps.executeUpdate();
+
+            request.getSession().setAttribute("success", "Cập nhật thuốc thành công!");
+            response.sendRedirect("DanhMucThuocServlet?action=list");
+        }
+    }
+
+    private void deleteThuoc(HttpServletRequest request, HttpServletResponse response)
+            throws SQLException, IOException {
+        int maThuoc = Integer.parseInt(request.getParameter("maThuoc"));
+
+        String sql = "DELETE FROM danh_muc_thuoc WHERE ma_thuoc = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, maThuoc);
+            ps.executeUpdate();
+        }
+
+        request.getSession().setAttribute("success", "Xóa thuốc thành công!");
+        response.sendRedirect("DanhMucThuocServlet?action=list");
+    }
+}

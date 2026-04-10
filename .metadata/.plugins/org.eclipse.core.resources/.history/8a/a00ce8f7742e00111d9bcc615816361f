@@ -1,0 +1,64 @@
+package util;
+
+import jakarta.servlet.http.HttpSession;
+import java.sql.*;
+import java.util.*;
+
+public class PermissionHelper {
+
+    // Danh sách tên nhóm quản trị (khớp với ten_nhom trong DB, không dấu)
+    private static final Set<String> ADMIN_ROLES = new HashSet<>(Arrays.asList(
+        "Quan Tri He Thong",
+        "quan tri he thong",
+        "QUAN TRI HE THONG",
+        "Admin", "ADMIN"
+    ));
+
+    /**
+     * Gọi sau khi login thành công.
+     * Lưu Set<String> các ma_chuc_nang được quyen_xem vào session["pages"].
+     */
+    public static void loadPermissions(HttpSession session, int maNhanVien, Connection conn)
+            throws SQLException {
+
+        String sql = """
+            SELECT pq.ma_chuc_nang
+            FROM ext.phan_quyen pq
+            JOIN ext.tai_khoan tk ON pq.ma_nhom = tk.ma_nhom
+            WHERE tk.ma_nhan_vien = ?
+              AND tk.trang_thai   = 1
+              AND pq.quyen_xem    = true
+            """;
+
+        Set<String> pages = new HashSet<>();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, maNhanVien);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next())
+                    pages.add(rs.getString("ma_chuc_nang").toUpperCase()); // chuẩn hóa HOA
+            }
+        }
+        session.setAttribute("pages", pages);
+
+        // DEBUG – xóa sau khi xác nhận hoạt động đúng
+        System.out.println("[PermissionHelper] maNhanVien=" + maNhanVien
+            + " | vaiTro=[" + session.getAttribute("vaiTro") + "]"
+            + " | pages=" + pages);
+    }
+
+    /** Kiểm tra quyền xem trang. Admin luôn trả về true. */
+    @SuppressWarnings("unchecked")
+    public static boolean canAccess(HttpSession session, String maTrang) {
+        if (session == null) return false;
+        if (isAdmin(session)) return true;
+        Set<String> pages = (Set<String>) session.getAttribute("pages");
+        return pages != null && pages.contains(maTrang.toUpperCase());
+    }
+
+    /** Kiểm tra có phải nhóm Quản Trị Hệ Thống không. */
+    public static boolean isAdmin(HttpSession session) {
+        if (session == null) return false;
+        String vaiTro = (String) session.getAttribute("vaiTro");
+        return vaiTro != null && ADMIN_ROLES.contains(vaiTro.trim());
+    }
+}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<session version="1.0">
+<refactoring comment="Delete resource &apos;QLBenhVien/src/main/webapp/WEB-INF/images&apos;" deleteContents="false" description="Delete resource &apos;QLBenhVien/src/main/webapp/WEB-INF/images&apos;" element1="/QLBenhVien/src/main/webapp/WEB-INF/images" flags="7" id="org.eclipse.ltk.core.refactoring.delete.resources" resources="1" stamp="1766648566898"/>
+</session>

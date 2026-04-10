@@ -1,0 +1,379 @@
+package controller;
+
+import jakarta.servlet.ServletException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import util.DBConnection;
+
+import java.io.IOException;
+import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
+
+@WebServlet("/tai-khoan")
+public class TaiKhoanServlet extends HttpServlet {
+
+    private boolean kiemTraSession(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        HttpSession session = request.getSession(false);
+        if (session == null || session.getAttribute("userId") == null) {
+            response.sendRedirect(request.getContextPath() + "/login.jsp");
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        if (!kiemTraSession(request, response)) return;
+
+        String action = request.getParameter("action");
+        if (action == null) action = "list";
+
+        switch (action) {
+            case "list"          -> danhSachTaiKhoan(request, response);
+            case "edit"          -> showFormSua(request, response);
+            case "delete"        -> xoaTaiKhoan(request, response);
+            case "toggleStatus"  -> doiTrangThai(request, response);
+            case "resetPassword" -> resetMatKhau(request, response);
+            default              -> danhSachTaiKhoan(request, response);
+        }
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        if (!kiemTraSession(request, response)) return;
+        request.setCharacterEncoding("UTF-8");
+
+        String action = request.getParameter("action");
+        if (action == null) action = "";
+
+        switch (action) {
+            case "insert"     -> themTaiKhoan(request, response);
+            case "update"     -> suaTaiKhoan(request, response);
+            case "doiMatKhau" -> doiMatKhau(request, response);
+            default           -> danhSachTaiKhoan(request, response);
+        }
+    }
+
+    // ── Helpers: fill dropdowns ────────────────────────────────
+
+    /** Nhân viên chưa có tài khoản trong users_ehr */
+    private List<Object[]> layNhanVienChuaCoTK(Connection conn) throws SQLException {
+        List<Object[]> list = new ArrayList<>();
+        String sql = """
+            SELECT nv.ma_nhan_vien, nv.ho_ten, kp.ten_khoa
+            FROM ext.nhan_vien nv
+            LEFT JOIN ext.khoa_phong kp ON nv.ma_khoa = kp.ma_khoa
+            WHERE nv.ma_nhan_vien NOT IN (
+                SELECT user_id FROM ext.users_ehr WHERE user_id IS NOT NULL
+            )
+            ORDER BY nv.ho_ten
+            """;
+        try (PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                list.add(new Object[]{
+                    rs.getInt("ma_nhan_vien"),
+                    rs.getString("ho_ten"),
+                    rs.getString("ten_khoa")
+                });
+            }
+        }
+        return list;
+    }
+
+    private List<Object[]> layNhomQuyen(Connection conn) throws SQLException {
+        List<Object[]> list = new ArrayList<>();
+        String sql = "SELECT ma_nhom, ten_nhom FROM ext.nhom_quyen ORDER BY ma_nhom";
+        try (PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                list.add(new Object[]{ rs.getInt("ma_nhom"), rs.getString("ten_nhom") });
+            }
+        }
+        return list;
+    }
+
+    // ── Danh sách ──────────────────────────────────────────────
+    private void danhSachTaiKhoan(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+
+        // ✅ Đọc từ ext.users_ehr
+        String sql = """
+            SELECT u.user_id, u.username, u.full_name, u.role_id,
+                   nq.ten_nhom
+            FROM ext.users_ehr u
+            JOIN ext.nhom_quyen nq ON u.role_id = nq.ma_nhom
+            ORDER BY u.user_id DESC
+            """;
+
+        List<Object[]> list = new ArrayList<>();
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+
+            while (rs.next()) {
+                list.add(new Object[]{
+                    rs.getInt("user_id"),        // [0] id
+                    rs.getString("username"),     // [1] tên đăng nhập
+                    1,                           // [2] trang_thai (users_ehr không có cột này, mặc định = 1)
+                    rs.getString("full_name"),    // [3] họ tên
+                    rs.getInt("user_id"),         // [4] ma_nhan_vien (dùng user_id)
+                    rs.getString("ten_nhom"),     // [5] tên nhóm
+                    ""                           // [6] ten_khoa (không có trong users_ehr)
+                });
+            }
+            request.setAttribute("danhSachNhanVien",  layNhanVienChuaCoTK(conn));
+            request.setAttribute("danhSachNhomQuyen", layNhomQuyen(conn));
+
+        } catch (SQLException e) {
+            request.setAttribute("errorMessage", "Lỗi tải danh sách tài khoản: " + e.getMessage());
+        }
+
+        request.setAttribute("danhSachTaiKhoan", list);
+        request.getRequestDispatcher("danh_sach_taikhoan.jsp")
+               .forward(request, response);
+    }
+
+    // ── Hiện form sửa ──────────────────────────────────────────
+    private void showFormSua(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String idStr = request.getParameter("id");
+        if (idStr == null) {
+            response.sendRedirect(request.getContextPath() + "/tai-khoan");
+            return;
+        }
+
+        // ✅ Đọc từ ext.users_ehr
+        String sql = """
+            SELECT u.user_id, u.username, u.full_name, u.role_id
+            FROM ext.users_ehr u
+            WHERE u.user_id = ?
+            """;
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setInt(1, Integer.parseInt(idStr));
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    request.setAttribute("idTaiKhoan",    rs.getInt("user_id"));
+                    request.setAttribute("tenDangNhap",   rs.getString("username"));
+                    request.setAttribute("trangThai",     1);
+                    request.setAttribute("maNhom",        rs.getInt("role_id"));
+                    request.setAttribute("hoTenNhanVien", rs.getString("full_name"));
+                }
+            }
+            request.setAttribute("danhSachNhomQuyen", layNhomQuyen(conn));
+            request.setAttribute("danhSachNhanVien",  layNhanVienChuaCoTK(conn));
+
+        } catch (SQLException | NumberFormatException e) {
+            request.setAttribute("errorMessage", "Lỗi tải thông tin tài khoản: " + e.getMessage());
+        }
+
+        // Load danh sách để hiển thị bảng
+        String sqlList = """
+            SELECT u.user_id, u.username, u.full_name, u.role_id, nq.ten_nhom
+            FROM ext.users_ehr u
+            JOIN ext.nhom_quyen nq ON u.role_id = nq.ma_nhom
+            ORDER BY u.user_id DESC
+            """;
+        List<Object[]> list = new ArrayList<>();
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sqlList);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                list.add(new Object[]{
+                    rs.getInt("user_id"),
+                    rs.getString("username"),
+                    1,
+                    rs.getString("full_name"),
+                    rs.getInt("user_id"),
+                    rs.getString("ten_nhom"),
+                    ""
+                });
+            }
+        } catch (SQLException ignored) {}
+
+        request.setAttribute("danhSachTaiKhoan", list);
+        request.getRequestDispatcher("danh_sach_taikhoan.jsp")
+               .forward(request, response);
+    }
+
+    // ── Thêm tài khoản ─────────────────────────────────────────
+    private void themTaiKhoan(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String username  = request.getParameter("tenDangNhap");
+        String matKhau   = request.getParameter("matKhau");
+        String fullName  = request.getParameter("fullName");   // tên hiển thị
+        String maNhomStr = request.getParameter("maNhom");
+
+        if (username == null || username.isBlank()
+                || matKhau == null || matKhau.isBlank()
+                || maNhomStr == null) {
+            request.setAttribute("errorMessage", "Vui lòng điền đầy đủ thông tin.");
+            danhSachTaiKhoan(request, response);
+            return;
+        }
+
+        // ✅ INSERT vào ext.users_ehr
+        String sql = """
+            INSERT INTO ext.users_ehr (username, user_password, full_name, role_id)
+            VALUES (?, ?, ?, ?)
+            """;
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, username.trim());
+            ps.setString(2, matKhau);
+            ps.setString(3, fullName != null ? fullName.trim() : username.trim());
+            ps.setInt(4, Integer.parseInt(maNhomStr));
+            ps.executeUpdate();
+            request.setAttribute("successMessage", "Tạo tài khoản '" + username.trim() + "' thành công.");
+
+        } catch (SQLException e) {
+            if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+                request.setAttribute("errorMessage", "Tên đăng nhập đã tồn tại.");
+            } else {
+                request.setAttribute("errorMessage", "Lỗi tạo tài khoản: " + e.getMessage());
+            }
+        } catch (NumberFormatException e) {
+            request.setAttribute("errorMessage", "Dữ liệu không hợp lệ.");
+        }
+
+        danhSachTaiKhoan(request, response);
+    }
+
+    // ── Sửa nhóm quyền ─────────────────────────────────────────
+    private void suaTaiKhoan(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String idStr     = request.getParameter("idTaiKhoan");
+        String maNhomStr = request.getParameter("maNhom");
+
+        if (idStr == null || maNhomStr == null) {
+            request.setAttribute("errorMessage", "Dữ liệu không hợp lệ.");
+            danhSachTaiKhoan(request, response);
+            return;
+        }
+
+        // ✅ UPDATE ext.users_ehr
+        String sql = "UPDATE ext.users_ehr SET role_id = ? WHERE user_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setInt(1, Integer.parseInt(maNhomStr));
+            ps.setInt(2, Integer.parseInt(idStr));
+            ps.executeUpdate();
+            request.setAttribute("successMessage", "Cập nhật nhóm quyền thành công.");
+
+        } catch (SQLException | NumberFormatException e) {
+            request.setAttribute("errorMessage", "Lỗi cập nhật: " + e.getMessage());
+        }
+
+        danhSachTaiKhoan(request, response);
+    }
+
+    // ── Đổi mật khẩu ───────────────────────────────────────────
+    private void doiMatKhau(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String idStr      = request.getParameter("idTaiKhoan");
+        String matKhauMoi = request.getParameter("matKhauMoi");
+
+        if (idStr == null || matKhauMoi == null || matKhauMoi.isBlank()) {
+            request.setAttribute("errorMessage", "Mật khẩu mới không được để trống.");
+            danhSachTaiKhoan(request, response);
+            return;
+        }
+
+        // ✅ UPDATE ext.users_ehr
+        String sql = "UPDATE ext.users_ehr SET user_password = ? WHERE user_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, matKhauMoi);
+            ps.setInt(2, Integer.parseInt(idStr));
+            ps.executeUpdate();
+            request.setAttribute("successMessage", "Đổi mật khẩu thành công.");
+
+        } catch (SQLException | NumberFormatException e) {
+            request.setAttribute("errorMessage", "Lỗi đổi mật khẩu: " + e.getMessage());
+        }
+
+        danhSachTaiKhoan(request, response);
+    }
+
+    // ── Reset mật khẩu về "123456" ─────────────────────────────
+    private void resetMatKhau(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String idStr = request.getParameter("id");
+        if (idStr == null) {
+            response.sendRedirect(request.getContextPath() + "/tai-khoan");
+            return;
+        }
+
+        // ✅ UPDATE ext.users_ehr
+        String sql = "UPDATE ext.users_ehr SET user_password = '123456' WHERE user_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setInt(1, Integer.parseInt(idStr));
+            ps.executeUpdate();
+            request.setAttribute("successMessage", "Reset mật khẩu về '123456' thành công.");
+
+        } catch (SQLException | NumberFormatException e) {
+            request.setAttribute("errorMessage", "Lỗi reset mật khẩu: " + e.getMessage());
+        }
+
+        danhSachTaiKhoan(request, response);
+    }
+
+    // ── Kích hoạt / Khóa (users_ehr không có trang_thai → bỏ qua) ──
+    private void doiTrangThai(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        // users_ehr không có cột trang_thai
+        // Nếu cần: ALTER TABLE ext.users_ehr ADD COLUMN trang_thai INT DEFAULT 1;
+        request.setAttribute("errorMessage",
+            "Chức năng kích hoạt/khóa chưa được hỗ trợ. Liên hệ DBA để thêm cột trang_thai.");
+        danhSachTaiKhoan(request, response);
+    }
+
+    // ── Xóa ────────────────────────────────────────────────────
+    private void xoaTaiKhoan(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String idStr = request.getParameter("id");
+        if (idStr == null) {
+            response.sendRedirect(request.getContextPath() + "/tai-khoan");
+            return;
+        }
+
+        // Không cho xóa tài khoản đang đăng nhập
+        HttpSession session = request.getSession(false);
+        if (session != null && idStr.equals(String.valueOf(session.getAttribute("userId")))) {
+            request.setAttribute("errorMessage", "Không thể xóa tài khoản đang đăng nhập.");
+            danhSachTaiKhoan(request, response);
+            return;
+        }
+
+        // ✅ DELETE ext.users_ehr
+        String sql = "DELETE FROM ext.users_ehr WHERE user_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setInt(1, Integer.parseInt(idStr));
+            ps.executeUpdate();
+            request.setAttribute("successMessage", "Xóa tài khoản thành công.");
+
+        } catch (SQLException e) {
+            request.setAttribute("errorMessage", "Lỗi xóa tài khoản: " + e.getMessage());
+        } catch (NumberFormatException e) {
+            request.setAttribute("errorMessage", "ID tài khoản không hợp lệ.");
+        }
+
+        danhSachTaiKhoan(request, response);
+    }
+}

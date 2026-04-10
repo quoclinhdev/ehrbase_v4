@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<session version="1.0">
+<refactoring comment="Rename resource &apos;QLBenhVien/src/main/webapp/chitiet_partial.jsp&apos; to &apos;chitiet_benhnhan.jsp&apos;" description="Rename resource &apos;chitiet_partial.jsp&apos;" flags="7" id="org.eclipse.ltk.core.refactoring.rename.resource" input="src/main/webapp/chitiet_partial.jsp" name="chitiet_benhnhan.jsp" stamp="1766995123378" updateReferences="true"/>
+</session>

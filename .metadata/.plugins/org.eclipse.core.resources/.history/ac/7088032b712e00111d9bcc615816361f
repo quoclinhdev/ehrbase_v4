@@ -1,0 +1,509 @@
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ page import="util.PermissionHelper" %>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+
+<%
+    // 1. KIỂM TRA ĐĂNG NHẬP
+    if (session.getAttribute("hoTen") == null) {
+        response.sendRedirect("login.jsp");
+        return;
+    }
+    String fullName   = (String) session.getAttribute("hoTen");
+    String role       = (String) session.getAttribute("vaiTro");
+    String avatarChar = (fullName != null && !fullName.isEmpty())
+                        ? fullName.substring(0, 1).toUpperCase() : "U";
+
+    // Helper macro: trả về class CSS cho từng menu item
+    // Nếu có quyền → "nav-link"   |   Không có quyền → "nav-link nav-disabled"
+    // Dùng trong JSP scriptlet phía dưới
+%>
+
+<%!
+    /**
+     * Trả về class CSS cho nav-link.
+     *   - Có quyền  : "nav-link"
+     *   - Không quyền: "nav-link nav-disabled"
+     */
+    private String navClass(jakarta.servlet.http.HttpSession s,
+                            String permission,
+                            String page,
+                            String currentPage) {
+        boolean allowed = util.PermissionHelper.canAccess(s, permission);
+        String active   = page.equals(currentPage) ? " active" : "";
+        return allowed ? ("nav-link" + active) : ("nav-link nav-disabled" + active);
+    }
+
+    private String navClassAdmin(jakarta.servlet.http.HttpSession s,
+                                 String page, String currentPage) {
+        boolean allowed = util.PermissionHelper.isAdmin(s);
+        String active   = page.equals(currentPage) ? " active" : "";
+        return allowed ? ("nav-link" + active) : ("nav-link nav-disabled" + active);
+    }
+%>
+
+<%
+    String currentPage = request.getParameter("page") != null ? request.getParameter("page") : "";
+%>
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MekongMec HIS | <%= request.getParameter("pageTitle") != null ? request.getParameter("pageTitle") : "Hệ thống" %></title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --vin-blue:       #0f4c81;
+            --vin-blue-dark:  #093155;
+            --vin-gold:       #cfa05a;
+            --vin-red:        #BE1E2D;
+            --bg-body:        #f3f6f9;
+            --text-main:      #1e293b;
+            --sidebar-width:  260px;
+            --sidebar-col:    72px;
+            --header-height:  68px;
+            --shadow:         0 4px 20px rgba(0,0,0,0.07);
+            --transition:     all 0.3s cubic-bezier(.4,0,.2,1);
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Inter', sans-serif; background: var(--bg-body); color: var(--text-main); overflow-x: hidden; }
+
+        /* ══════════════════════════════════════
+           SIDEBAR
+        ══════════════════════════════════════ */
+        .sidebar {
+            width: var(--sidebar-width);
+            background: linear-gradient(160deg, var(--vin-blue) 0%, var(--vin-blue-dark) 100%);
+            color: #fff;
+            position: fixed; top: 0; left: 0; bottom: 0;
+            z-index: 1000;
+            display: flex; flex-direction: column;
+            transition: var(--transition);
+            box-shadow: 4px 0 16px rgba(0,0,0,0.12);
+        }
+        .sidebar.collapsed { width: var(--sidebar-col); }
+
+        /* Brand */
+        .brand-box {
+            height: 100px;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            padding: 10px;
+            background: rgba(0,0,0,0.12);
+            border-bottom: 1px solid rgba(255,255,255,0.06);
+            overflow: hidden; white-space: nowrap; position: relative;
+        }
+        .logo-img { max-height: 48px; width: auto; object-fit: contain; transition: var(--transition); }
+        .brand-name { font-size: .9rem; font-weight: 700; color: #fff; margin-top: 5px; transition: var(--transition); }
+        .sidebar.collapsed .brand-name { opacity: 0; pointer-events: none; transform: translateY(8px); }
+
+        /* Toggle button */
+        .toggle-btn {
+            position: absolute; right: -1px; top: 68px;
+            width: 40px; height: 40px;
+            background: #fff; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; color: var(--vin-blue);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+            border: 1px solid #e0e6ed; z-index: 1002;
+            transition: var(--transition);
+        }
+        .toggle-btn:hover { transform: scale(1.1); background: #f0f4fb; }
+        .toggle-btn i { font-size: 16px; transition: transform .4s ease; }
+        .sidebar.collapsed .toggle-btn i { transform: rotate(180deg); }
+
+        /* Menu list */
+        .menu-list { flex: 1; overflow-y: auto; overflow-x: hidden; padding-top: 8px; }
+        .menu-list::-webkit-scrollbar { width: 3px; }
+        .menu-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); }
+
+        .menu-cat {
+            padding: 14px 22px 6px;
+            font-size: 10px; text-transform: uppercase; font-weight: 700;
+            color: rgba(255,255,255,0.4); letter-spacing: 1.2px; white-space: nowrap;
+            transition: var(--transition);
+        }
+        .sidebar.collapsed .menu-cat { opacity: 0; height: 0; padding: 0; overflow: hidden; }
+
+        /* ── Nav link bình thường ── */
+        .nav-link {
+            display: flex; align-items: center;
+            padding: 12px 22px;
+            color: rgba(255,255,255,0.78) !important;
+            text-decoration: none !important;
+            border-left: 4px solid transparent;
+            margin-bottom: 2px;
+            white-space: nowrap;
+            transition: var(--transition);
+            border-radius: 0 6px 6px 0;
+            position: relative;
+        }
+        .nav-link i { min-width: 26px; font-size: 1rem; text-align: center; }
+        .nav-text { margin-left: 14px; font-size: .88rem; font-weight: 500; transition: var(--transition); }
+        .sidebar.collapsed .nav-text { opacity: 0; pointer-events: none; }
+
+        .nav-link:hover {
+            background: rgba(255,255,255,0.13);
+            color: #fff !important;
+            padding-left: 27px;
+        }
+        .sidebar.collapsed .nav-link:hover { padding-left: 22px; }
+
+        .nav-link.active {
+            background: rgba(255,255,255,0.14);
+            color: #fff !important;
+            border-left-color: var(--vin-gold);
+            font-weight: 600;
+        }
+
+        /* ══════════════════════════════════════
+           NAV-DISABLED  ← PHẦN QUAN TRỌNG
+           Menu bị mờ, không click được, có tooltip
+        ══════════════════════════════════════ */
+        .nav-link.nav-disabled {
+            opacity: 0.38;                    /* Làm mờ */
+            pointer-events: none;             /* Không click được */
+            cursor: not-allowed !important;
+            filter: grayscale(40%);
+            position: relative;
+        }
+        /* Gạch chéo nhỏ bên phải để báo hiệu "bị khóa" */
+        .nav-link.nav-disabled::after {
+            content: '\f023';                 /* icon fa-lock */
+            font-family: 'Font Awesome 6 Free';
+            font-weight: 900;
+            font-size: 10px;
+            position: absolute; right: 12px;
+            color: rgba(255,255,255,0.5);
+            opacity: 0;
+            transition: opacity .2s;
+        }
+        /* Khi sidebar mở rộng mới hiện icon khóa */
+        .sidebar:not(.collapsed) .nav-link.nav-disabled::after { opacity: 1; }
+
+        /* Tooltip "Không có quyền truy cập" */
+        .nav-link.nav-disabled[data-title]:hover::before {
+            content: attr(data-title);
+            position: absolute;
+            left: calc(var(--sidebar-width) - 4px);
+            top: 50%; transform: translateY(-50%);
+            background: rgba(0,0,0,0.82);
+            color: #fff;
+            font-size: 11px;
+            padding: 5px 10px;
+            border-radius: 5px;
+            white-space: nowrap;
+            pointer-events: none;
+            z-index: 9999;
+        }
+        /* Khi collapsed thì tooltip hiện ở phía phải icon */
+        .sidebar.collapsed .nav-link.nav-disabled[data-title]:hover::before {
+            left: calc(var(--sidebar-col) + 8px);
+        }
+
+        /* ══════════════════════════════════════
+           LOGOUT
+        ══════════════════════════════════════ */
+        .logout-section {
+            padding: 10px 0;
+            border-top: 1px solid rgba(255,255,255,0.08);
+            background: rgba(0,0,0,0.1);
+        }
+        .logout-link { color: #ffb3b3 !important; }
+
+        /* ══════════════════════════════════════
+           MAIN WRAPPER
+        ══════════════════════════════════════ */
+        .main-wrapper {
+            margin-left: var(--sidebar-width);
+            min-height: 100vh;
+            display: flex; flex-direction: column;
+            transition: var(--transition);
+        }
+        .main-wrapper.expanded { margin-left: var(--sidebar-col); }
+
+        /* ══════════════════════════════════════
+           TOP HEADER
+        ══════════════════════════════════════ */
+        .top-header {
+            height: var(--header-height);
+            background: #fff;
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 0 28px;
+            box-shadow: var(--shadow);
+            position: sticky; top: 0; z-index: 900;
+        }
+        .burger { font-size: 20px; color: var(--vin-blue); cursor: pointer; display: none; }
+
+        .user-profile { display: flex; align-items: center; gap: 12px; }
+        .user-info { text-align: right; line-height: 1.3; }
+        .u-name { font-weight: 600; color: var(--vin-blue); font-size: 13.5px; }
+        .u-role { font-size: 11px; color: #64748b; text-transform: uppercase; letter-spacing: .5px; }
+        .u-avatar {
+            width: 40px; height: 40px;
+            background: linear-gradient(135deg, var(--vin-gold), #e0b46a);
+            color: #fff; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 700; font-size: 18px;
+            box-shadow: 0 2px 6px rgba(207,160,90,.4);
+        }
+
+        /* ══════════════════════════════════════
+           CONTENT BODY
+        ══════════════════════════════════════ */
+        .content-body { padding: 28px; flex: 1; }
+
+        /* Alert */
+        .alert { border: none; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,.05); font-size: 13.5px; }
+        .alert-success { background: #f0fdf4; color: #15803d; border-left: 4px solid #15803d; }
+        .alert-danger  { background: #fef2f2; color: #b91c1c; border-left: 4px solid #b91c1c; }
+
+        /* Overlay mobile */
+        .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 950; display: none; }
+
+        @media (max-width: 991.98px) {
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.mobile-open { transform: translateX(0); }
+            .main-wrapper { margin-left: 0 !important; }
+            .burger { display: block; }
+            .overlay.active { display: block; }
+            .u-name, .u-role { display: none; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="overlay" id="sidebarOverlay"></div>
+
+<aside class="sidebar" id="sidebar">
+
+    <!-- Toggle collapse (desktop) -->
+    <div class="toggle-btn" onclick="toggleCollapse()" title="Thu gọn/Mở rộng menu">
+        <i class="fas fa-angle-left"></i>
+    </div>
+
+    <!-- Logo -->
+    <div class="brand-box">
+        <img src="https://cdn.haitrieu.com/wp-content/uploads/2023/06/Logo-Truong-Dai-hoc-Cuu-Long-MKU-1-635x402.png"
+             alt="Logo" class="logo-img">
+        <span class="brand-name">MEKONGMEC <span style="font-weight:300;font-size:.75rem">HIS</span></span>
+    </div>
+
+    <div class="menu-list">
+
+        <%-- ── Tổng quan (tất cả đều thấy và vào được) ── --%>
+        <div class="menu-cat">Hệ thống</div>
+        <a href="${pageContext.request.contextPath}/dashboard"
+           class="nav-link <%= "dashboard".equals(currentPage) ? "active" : "" %>">
+            <i class="fas fa-chart-line"></i>
+            <span class="nav-text">Tổng quan hệ thống</span>
+        </a>
+
+        <%-- ══════════════════════════════
+             Lâm sàng
+        ══════════════════════════════ --%>
+        <div class="menu-cat">Lâm sàng</div>
+
+        <a href="<%= PermissionHelper.canAccess(session,"TIEP_NHAN") ? request.getContextPath()+"/NhanKhamServlet" : "#" %>"
+           class="<%= navClass(session,"TIEP_NHAN","nhankham",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="fas fa-user-plus"></i>
+            <span class="nav-text">Tiếp nhận bệnh nhân</span>
+        </a>
+
+        <a href="<%= PermissionHelper.canAccess(session,"CHO_KHAM") ? request.getContextPath()+"/ChoKhamServlet" : "#" %>"
+           class="<%= navClass(session,"CHO_KHAM","chokham",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="fas fa-clock"></i>
+            <span class="nav-text">Danh sách chờ khám</span>
+        </a>
+
+        <a href="<%= PermissionHelper.canAccess(session,"KHAM_BENH") ? request.getContextPath()+"/KhamBenhServlet" : "#" %>"
+           class="<%= navClass(session,"KHAM_BENH","khambenh",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="fas fa-stethoscope"></i>
+            <span class="nav-text">Phòng khám bệnh</span>
+        </a>
+
+        <a href="<%= PermissionHelper.canAccess(session,"BENH_NHAN") ? request.getContextPath()+"/BenhNhanServlet" : "#" %>"
+           class="<%= navClass(session,"BENH_NHAN","benhnhan",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="fas fa-id-card"></i>
+            <span class="nav-text">Hồ sơ bệnh nhân</span>
+        </a>
+
+        <a href="<%= PermissionHelper.canAccess(session,"HEN_KHAM") ? request.getContextPath()+"/DanhSachHenKhamServlet" : "#" %>"
+           class="<%= navClass(session,"HEN_KHAM","henkham",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="far fa-calendar-check"></i>
+            <span class="nav-text">Lịch hẹn khám</span>
+        </a>
+
+        <%-- ══════════════════════════════
+             Cận lâm sàng & Thuốc
+        ══════════════════════════════ --%>
+        <div class="menu-cat">Cận lâm sàng &amp; Thuốc</div>
+
+        <a href="<%= PermissionHelper.canAccess(session,"THUOC") ? request.getContextPath()+"/DanhMucThuocServlet" : "#" %>"
+           class="<%= navClass(session,"THUOC","thuoc",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="fas fa-pills"></i>
+            <span class="nav-text">Danh mục thuốc</span>
+        </a>
+
+        <a href="<%= PermissionHelper.canAccess(session,"CLS") ? request.getContextPath()+"/DanhMucCLSServlet" : "#" %>"
+           class="<%= navClass(session,"CLS","cls",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="fas fa-flask"></i>
+            <span class="nav-text">Dịch vụ cận lâm sàng</span>
+        </a>
+
+        <a href="<%= PermissionHelper.canAccess(session,"KET_QUA_CLS") ? request.getContextPath()+"/KetQuaCLSServlet" : "#" %>"
+           class="<%= navClass(session,"KET_QUA_CLS","ketquacls",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="fas fa-microscope"></i>
+            <span class="nav-text">Kết quả CLS</span>
+        </a>
+
+        <%-- ══════════════════════════════
+             Báo cáo
+        ══════════════════════════════ --%>
+        <div class="menu-cat">Báo cáo</div>
+
+        <a href="<%= PermissionHelper.canAccess(session,"BAO_CAO") ? request.getContextPath()+"/BaoCaoServlet" : "#" %>"
+           class="<%= navClass(session,"BAO_CAO","baocao",currentPage) %>"
+           data-title="Không có quyền truy cập">
+            <i class="fas fa-chart-bar"></i>
+            <span class="nav-text">Báo cáo thống kê</span>
+        </a>
+
+        <%-- ══════════════════════════════
+             Quản trị — luôn hiển thị,
+             chỉ Admin mới click được
+        ══════════════════════════════ --%>
+        <div class="menu-cat">Quản trị hệ thống</div>
+
+        <a href="<%= PermissionHelper.isAdmin(session) ? request.getContextPath()+"/khoa-phong?page=khoaphong" : "#" %>"
+           class="<%= navClassAdmin(session,"khoaphong",currentPage) %>"
+           data-title="Chỉ Admin được truy cập">
+            <i class="fas fa-hospital"></i>
+            <span class="nav-text">Quản lý Khoa/Phòng</span>
+        </a>
+
+        <a href="<%= PermissionHelper.isAdmin(session) ? request.getContextPath()+"/nhan-vien?page=nhanvien" : "#" %>"
+           class="<%= navClassAdmin(session,"nhanvien",currentPage) %>"
+           data-title="Chỉ Admin được truy cập">
+            <i class="fas fa-user-md"></i>
+            <span class="nav-text">Quản lý Nhân viên</span>
+        </a>
+
+        <a href="<%= PermissionHelper.isAdmin(session) ? request.getContextPath()+"/tai-khoan?page=taikhoan" : "#" %>"
+           class="<%= navClassAdmin(session,"taikhoan",currentPage) %>"
+           data-title="Chỉ Admin được truy cập">
+            <i class="fas fa-user-shield"></i>
+            <span class="nav-text">Quản lý Tài khoản</span>
+        </a>
+
+        <a href="<%= PermissionHelper.isAdmin(session) ? request.getContextPath()+"/phan-quyen?page=phanquyen" : "#" %>"
+           class="<%= navClassAdmin(session,"phanquyen",currentPage) %>"
+           data-title="Chỉ Admin được truy cập">
+            <i class="fas fa-shield-alt"></i>
+            <span class="nav-text">Phân quyền hệ thống</span>
+        </a>
+
+    </div><%-- /menu-list --%>
+
+    <div class="logout-section">
+        <a href="${pageContext.request.contextPath}/LogoutServlet" class="nav-link logout-link">
+            <i class="fas fa-sign-out-alt"></i>
+            <span class="nav-text">Đăng xuất hệ thống</span>
+        </a>
+    </div>
+
+</aside>
+
+<%-- ══════════════════════════════
+     MAIN WRAPPER
+══════════════════════════════ --%>
+<div class="main-wrapper" id="mainWrapper">
+
+    <header class="top-header">
+        <div class="d-flex align-items-center gap-3">
+            <i class="fas fa-bars burger" id="burgerBtn"></i>
+            <h6 class="m-0 fw-bold d-none d-md-block" style="color:var(--vin-blue);font-size:14px;letter-spacing:.3px">
+                HỆ THỐNG QUẢN LÝ THÔNG TIN BỆNH VIỆN
+            </h6>
+        </div>
+        <div class="user-profile">
+            <div class="user-info">
+                <div class="u-name"><%= fullName %></div>
+                <div class="u-role"><%= role %></div>
+            </div>
+            <div class="u-avatar"><%= avatarChar %></div>
+        </div>
+    </header>
+
+    <div class="content-body">
+
+        <%-- Flash messages từ session --%>
+        <c:if test="${not empty sessionScope.success}">
+            <div class="alert alert-success alert-dismissible fade show mb-4" role="alert">
+                <i class="fas fa-check-circle me-2"></i>${sessionScope.success}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+            <% session.removeAttribute("success"); %>
+        </c:if>
+        <c:if test="${not empty sessionScope.error}">
+            <div class="alert alert-danger alert-dismissible fade show mb-4" role="alert">
+                <i class="fas fa-exclamation-triangle me-2"></i>${sessionScope.error}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+            <% session.removeAttribute("error"); %>
+        </c:if>
+
+    <%-- content-body KHÔNG đóng ở đây — footer.jsp sẽ đóng --%>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    const sidebar    = document.getElementById('sidebar');
+    const mainWrap   = document.getElementById('mainWrapper');
+    const overlay    = document.getElementById('sidebarOverlay');
+    const burgerBtn  = document.getElementById('burgerBtn');
+
+    /* ── Desktop: collapse/expand ── */
+    function toggleCollapse() {
+        sidebar.classList.toggle('collapsed');
+        mainWrap.classList.toggle('expanded');
+        localStorage.setItem('sidebarCollapsed', sidebar.classList.contains('collapsed'));
+    }
+
+    /* ── Mobile: open/close ── */
+    if (burgerBtn) {
+        burgerBtn.addEventListener('click', () => {
+            sidebar.classList.toggle('mobile-open');
+            overlay.classList.toggle('active');
+        });
+    }
+    if (overlay) {
+        overlay.addEventListener('click', () => {
+            sidebar.classList.remove('mobile-open');
+            overlay.classList.remove('active');
+        });
+    }
+
+    /* ── Khôi phục trạng thái collapse từ localStorage ── */
+    if (localStorage.getItem('sidebarCollapsed') === 'true') {
+        sidebar.classList.add('collapsed');
+        mainWrap.classList.add('expanded');
+    }
+
+    /* ── Chặn click trên nav-disabled (phòng thủ thêm) ── */
+    document.querySelectorAll('.nav-disabled').forEach(el => {
+        el.addEventListener('click', e => e.preventDefault());
+    });
+</script>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<session version="1.0">
+<refactoring comment="Rename resource &apos;QLBenhVien/src/main/webapp/resources/img/Logo-Truong-Dai-hoc-Cuu-Long-MKU-1-635x402 (1).jpg&apos; to &apos;logo dhcl.jpg&apos;" description="Rename resource &apos;Logo-Truong-Dai-hoc-Cuu-Long-MKU-1-635x402 (1).jpg&apos;" flags="7" id="org.eclipse.ltk.core.refactoring.rename.resource" input="src/main/webapp/resources/img/Logo-Truong-Dai-hoc-Cuu-Long-MKU-1-635x402 (1).jpg" name="logo dhcl.jpg" stamp="1772438419494" updateReferences="true"/>
+</session>
